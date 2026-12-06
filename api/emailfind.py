@@ -127,3 +127,66 @@ def find(full_name, website, observed_pattern=None, probe=True):
     if mx["provider"] in ("google", "microsoft"):
         result["notes"].append(f"{mx['provider'].title()} often hides mailbox existence; treat 'unknown' as unconfirmed.")
     return result
+
+
+def _name_parts(name):
+    p = [re.sub(r"[^a-z]", "", x.lower()) for x in name.split()]
+    p = [x for x in p if x]
+    return (p[0], p[-1]) if len(p) > 1 else (p[0] if p else "", "")
+
+
+def assess(full_name, website, probe=False, max_pages=14):
+    """The whole evidence pipeline for one founder, with an honest label.
+
+    status: published (the company lists this person's address), confirmed (owner-published PGP key),
+    likely (a Gravatar exists, or the company's own named addresses share one pattern), guess (only the
+    domain's mail setup and global priors), unusable (the domain cannot receive mail).
+    Crawls the company's own pages politely (robots.txt, 1 request/second). Never sends mail."""
+    from . import evidence  # local import: keeps the module light for callers that only need candidates()
+    domain = domain_of(website)
+    mx = mx_info(domain)
+    out = {"name": full_name, "domain": domain, "mx": mx, "status": "unusable", "best": None, "why": "",
+           "candidates": [], "company_published": [], "named_published": [], "pattern_observed": None,
+           "company_shape": None, "pages_read": [], "robots_blocked": [], "smtp": "not_run", "notes": []}
+    if not mx["ok"]:
+        out["why"] = "Domain has no mail servers"
+        out["notes"].append("Domain has no MX records, so it cannot receive mail. Do not use it.")
+        return out
+    ev = evidence.site_emails(website, domain, max_pages=max_pages)
+    named = {a: p for a, p in ev["emails"].items() if evidence.classify(a) == "named"}
+    shape = evidence.dominant_shape(named)
+    first, last = _name_parts(full_name)
+    observed = next((evidence.infer_pattern(a, first, last) for a in named
+                     if evidence.infer_pattern(a, first, last)), None) or shape
+    cands = candidates(full_name, domain, observed)
+    for c in cands[:3]:
+        c["gravatar"] = evidence.gravatar(c["email"])
+        c["pgp"] = evidence.pgp(c["email"])
+    direct = next((a for a in named if first and a.split("@")[0].startswith(first)), None)
+    top = cands[0] if cands else None
+    if direct:
+        status, why = "published", f"Address published on {ev['emails'][direct][0]} of the company site"
+    elif any(c.get("pgp") for c in cands[:3]):
+        top = next(c for c in cands[:3] if c["pgp"])
+        status, why = "confirmed", "Owner-verified PGP key published for this exact address"
+    elif any(c.get("gravatar") for c in cands[:3]):
+        top = next(c for c in cands[:3] if c["gravatar"])
+        status, why = "likely", "A public Gravatar exists for this exact address"
+    elif observed:
+        status, why = "likely", f"Company's own named addresses follow {observed}"
+    else:
+        status, why = "guess", "Only the domain's mail setup and global pattern priors support this"
+    out.update(status=status, why=why, best=direct or (top["email"] if top else None), candidates=cands,
+               company_published=[a for a in ev["emails"] if evidence.classify(a) == "generic"][:3] + list(named)[:3],
+               named_published=list(named), pattern_observed=observed, company_shape=shape,
+               pages_read=ev["pages_read"], robots_blocked=ev["blocked"])
+    if probe:
+        probed = find(full_name, website, observed, probe=True)
+        out["smtp"] = probed["smtp"]
+        out["notes"].extend(probed["notes"])
+        if probed["smtp"] == "run":
+            by = {c["email"]: c for c in probed["candidates"]}
+            for c in cands:
+                if c["email"] in by:
+                    c["smtp"], c["confidence"] = by[c["email"]]["smtp"], by[c["email"]]["confidence"]
+    return out

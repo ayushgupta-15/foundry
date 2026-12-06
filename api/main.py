@@ -434,4 +434,4 @@ def email_find(sid: str, idx: int, probe: bool = True):
         raise HTTPException(404, "Unknown founder.")
     if not s["website"]:
         raise HTTPException(422, "No website on record, so no domain to check.")
-    return emailfind.find(s["founders"][idx]["name"], s["website"], probe=probe)
+    return emailfind.assess(s["founders"][idx]["name"], s["website"], probe=probe)
