@@ -1,0 +1,9 @@
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+pypdf>=6,<8
+dnspython>=2.6,<3
+httpx>=0.27
+
+# Optional: a small helper for names in CVs. Without it the rule-based reader still works.
+# After installing, also run:  python -m spacy download en_core_web_sm
+spacy>=3.7,<4
