@@ -1,0 +1,15 @@
+Aarav Mehta
+aarav@example.com
+
+Education
+B.Tech Computer Science, IIT Roorkee, 2027
+
+Experience
+Backend intern at a payments startup - built UPI reconciliation APIs in Python and FastAPI
+Built an LLM-powered resume screener using RAG and PostgreSQL for a campus hiring club
+
+Skills
+Python, FastAPI, React, PostgreSQL, Docker, machine learning
+
+Interests
+fintech, hiring, AI
