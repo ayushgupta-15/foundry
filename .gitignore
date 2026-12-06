@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.venv/
+.data/
+__pycache__/
+.env*
+.cache/
+data/email_sample.*
+api/founders.json
