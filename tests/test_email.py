@@ -73,6 +73,24 @@ def test_no_repeated_company_names():
     assert "Zed (Zed" not in b and b.count("Acme Pay") == 1
 
 
+def test_numbers_must_match_whole_figures():
+    profile = {"name": "A", "roles": [{"company": "Acme", "start": "Jun 2019", "bullets": ["Cut latency by 40%", "Served 2,000 users"]}]}
+    flagged = lambda t: [f["text"] for f in emailgen.fact_check(t, profile, S, F)]
+    assert flagged("We raised $9M") == ["$9M"]          # a lone 9 inside 2019 must not back it
+    assert flagged("I cut latency by 40%") == []
+    assert flagged("I cut it by 4%") == ["4%"]
+    assert flagged("Served 2,000 users") == []
+
+
+def test_the_template_does_not_flag_itself():
+    p = {"name": "Asha", "roles": [], "projects": [], "answers": {}}
+    d = emailgen.deterministic(p, S, F, {"reasons": []})
+    assert emailgen.fact_check(d["subject"] + "\n" + d["body"], p, S, F) == []
+    s2 = dict(S, company="100x")                         # a company name that starts with digits
+    d = emailgen.deterministic(p, s2, F, {"reasons": []})
+    assert emailgen.fact_check(d["subject"] + "\n" + d["body"], p, s2, F) == []
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

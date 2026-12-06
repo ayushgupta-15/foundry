@@ -15,6 +15,7 @@ from .matching import full_bio, tokens
 
 IRREGULAR = {"built", "led", "ran", "wrote", "made", "won", "drove", "took", "taught", "designed", "shipped", "grew"}
 SENT_END = ".!?\n"
+TEMPLATE_PHRASES = ("15-minute",)  # numbers the template itself writes: not claims about anyone
 
 
 # ───────────────────────── small text helpers ─────────────────────────
@@ -159,12 +160,23 @@ def allowed_text(profile, startup, founder):
     return re.sub(r"\s+", " ", " ".join(parts)).lower()
 
 
+def _in_allowed(tok, allowed):
+    """Names match as substrings (Foundry in 'Foundry Labs'). Numbers must match as whole figures, so a lone 9
+    is not backed by the 9 in '2019', and $9M is not backed by a plain 9."""
+    t = tok.lower()
+    if not re.search(r"\d", t):
+        return t in allowed
+    return re.search(r"(?<![\w.,$₹€£])" + re.escape(t) + r"(?![\w])", allowed) is not None
+
+
 def fact_check(text, profile, startup, founder):
     """Names and numbers in `text` that appear nowhere in the allowed facts. Ordinary capitalised words at the
     start of a sentence are ignored; acronyms, CamelCase names and numbers are always checked."""
     allowed = allowed_text(profile, startup, founder)
+    for phrase in TEMPLATE_PHRASES:
+        text = text.replace(phrase, "quick")
     flags, seen = [], set()
-    for m in re.finditer(r"\b[A-Z][A-Za-z0-9&.'’-]*\b|\b\d[\d,.%+]*", text):
+    for m in re.finditer(r"\b[A-Z][A-Za-z0-9&.'’-]*\b|[$₹€£]?\b\d[\d,.]*(?:%|\+|\s?(?:[kKmMbB]|cr|lakh|crore)\b)?(?![A-Za-z\d])", text):
         tok = m.group(0).strip(".,'’-")
         if not tok or re.fullmatch(r"[A-Z](\.[A-Z])+", tok) or tok in seen or tok in ("I", "I’m", "I'm", "I’ve", "I'd", "I’d", "I’ll"):
             continue
@@ -173,7 +185,7 @@ def fact_check(text, profile, startup, founder):
         plain_word = bool(re.fullmatch(r"[A-Z][a-z]+", tok))
         if (starts_sentence and plain_word) or (plain_word and tok.lower() in {"hi", "thanks", "best", "hello", "regards"}):
             continue
-        if tok.lower() in allowed:
+        if _in_allowed(tok, allowed):
             continue
         seen.add(tok)
         lo = max(0, m.start() - 30)
