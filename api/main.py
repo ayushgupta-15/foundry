@@ -1,7 +1,10 @@
+import contextvars
 import json
 import os
+import re
 import smtplib
 import sqlite3
+import time
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -10,6 +13,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
 from . import background, cv, emailfind, emailgen, llm, verify
@@ -69,29 +73,71 @@ class Status(BaseModel):
     follow_up: str = ""  # YYYY-MM-DD, optional
 
 
+SESSIONS = os.environ.get("FOUNDRY_SESSIONS") == "1"  # hosted mode: every browser gets its own private data
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
+SESSION_MAX_AGE = 2 * 24 * 3600  # hosted: private data is deleted after two days
+_session = contextvars.ContextVar("session", default="")
+
+SCHEMA = """
+    CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY, content TEXT);
+    CREATE TABLE IF NOT EXISTS verified (id TEXT PRIMARY KEY, at TEXT);
+    CREATE TABLE IF NOT EXISTS outreach (
+        id TEXT PRIMARY KEY, startup_id TEXT, founder_idx INTEGER, subject TEXT, body TEXT,
+        status TEXT, method TEXT, events TEXT, created TEXT, updated TEXT);
+"""
+
+
+def data_dir():
+    """Where this request's data lives: the shared folder locally, a private folder per browser when hosted."""
+    d = DATA / "sessions" / _session.get() if SESSIONS else DATA
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def db():
-    c = sqlite3.connect(DATA / "workspace.sqlite", timeout=10)
+    c = sqlite3.connect(data_dir() / "workspace.sqlite", timeout=10)
     c.row_factory = sqlite3.Row
+    c.executescript(SCHEMA)
+    if "follow_up" not in [r[1] for r in c.execute("PRAGMA table_info(outreach)")]:
+        c.execute("ALTER TABLE outreach ADD COLUMN follow_up TEXT DEFAULT ''")
     return c
+
+
+def prune_sessions():
+    root = DATA / "sessions"
+    if not root.exists():
+        return
+    for d in root.iterdir():
+        if d.is_dir() and time.time() - d.stat().st_mtime > SESSION_MAX_AGE:
+            for f in sorted(d.rglob("*"), reverse=True):
+                f.unlink() if f.is_file() else f.rmdir()
+            d.rmdir()
 
 
 @asynccontextmanager
 async def lifespan(app):
     DATA.mkdir(parents=True, exist_ok=True)
-    with closing(db()) as conn, conn:
-        conn.executescript("""
-            CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY, content TEXT);
-            CREATE TABLE IF NOT EXISTS verified (id TEXT PRIMARY KEY, at TEXT);
-            CREATE TABLE IF NOT EXISTS outreach (
-                id TEXT PRIMARY KEY, startup_id TEXT, founder_idx INTEGER, subject TEXT, body TEXT,
-                status TEXT, method TEXT, events TEXT, created TEXT, updated TEXT);
-        """)
-        if "follow_up" not in [r[1] for r in conn.execute("PRAGMA table_info(outreach)")]:
-            conn.execute("ALTER TABLE outreach ADD COLUMN follow_up TEXT DEFAULT ''")
+    if SESSIONS:
+        prune_sessions()
     yield
 
 
 app = FastAPI(title="Foundry", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def session_middleware(request: Request, call_next):
+    if SESSIONS and request.url.path != "/health":
+        sid = request.headers.get("x-session", "")
+        if not SESSION_ID.fullmatch(sid):
+            return JSONResponse({"detail": "Missing session. Reload the page."}, status_code=400)
+        _session.set(sid)
+    return await call_next(request)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
 
 
 def now():
@@ -327,7 +373,7 @@ def check(sid: str, idx: int, data: Draft):
 @app.get("/outreach/{sid}/{idx}/inbox")
 def inbox(sid: str, idx: int):
     """What the test send produced (the in-app test inbox)."""
-    f = DATA / "outbox" / f"{sid}-{idx}.eml"
+    f = data_dir() / "outbox" / f"{sid}-{idx}.eml"
     if not f.exists():
         raise HTTPException(404, "Nothing has been test-sent for this person yet.")
     from email import message_from_bytes, policy
@@ -364,7 +410,7 @@ def test_send(sid: str, idx: int, data: Draft):
         msg["From"] = os.getenv("SMTP_FROM") or inbox or "foundry@localhost"
         msg["Subject"] = data.subject
         msg.set_content(data.body)
-        outbox = DATA / "outbox"
+        outbox = data_dir() / "outbox"
         outbox.mkdir(exist_ok=True)
         (outbox / f"{sid}-{idx}.eml").write_bytes(msg.as_bytes())
         if host:
@@ -434,4 +480,6 @@ def email_find(sid: str, idx: int, probe: bool = True):
         raise HTTPException(404, "Unknown founder.")
     if not s["website"]:
         raise HTTPException(422, "No website on record, so no domain to check.")
+    if SESSIONS:  # hosted: keep it under the proxy's time limit; hosts block port 25 anyway
+        return emailfind.assess(s["founders"][idx]["name"], s["website"], probe=False, max_pages=5, signal_candidates=1)
     return emailfind.assess(s["founders"][idx]["name"], s["website"], probe=probe)
