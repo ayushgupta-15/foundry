@@ -1,0 +1,6 @@
+# The hosted API: same as requirements.txt without spaCy (the CV reader falls back to rules), to fit a small server.
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+pypdf>=6,<8
+dnspython>=2.6,<3
+httpx>=0.27
