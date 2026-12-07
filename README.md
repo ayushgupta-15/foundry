@@ -2,6 +2,8 @@
 
 A cold-email tool for startups in India. You add your background, Foundry ranks the founders you have something in common with, shows each person's profile, drafts a short email that only states true things, lets you review it and send a test to yourself, and tracks what happens next.
 
+**Live demo:** https://foundry-dun-nine.vercel.app (free hosting: the first request after a pause can take about a minute while the API wakes up; your data is private to your browser and deleted after two days).
+
 Built for the Proofr full-stack intern assignment. It never emails a real founder, needs no API keys, and costs nothing to run.
 
 ## Run it
@@ -63,7 +65,7 @@ The scripts respect robots.txt, make one request every 1.2 seconds or slower, id
 The API and the app deploy separately (no API keys needed).
 
 1. **API** on Render: New → Blueprint → pick this repo. `render.yaml` sets everything, including `FOUNDRY_SESSIONS=1`, which gives each browser its own private data (a random id kept in the browser, deleted after two days) so visitors never see each other's CV or tracker.
-2. **App** on Vercel: import the repo and set the environment variable `API_URL` to the Render URL (for example `https://foundry-api.onrender.com`).
+2. **App** on Vercel: import the repo and set the environment variable `API_URL` to the Render URL (for example `https://foundry-api.onrender.com`), then redeploy. Next reads it at build time.
 
 On Render's free plan the API sleeps when idle, so the first request after a pause takes about a minute, and data resets if it restarts. In hosted mode "Find email" reads fewer pages and skips the mailbox check, because hosts block port 25. Test sends are saved as a local preview and are never delivered.
 
