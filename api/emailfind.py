@@ -135,7 +135,7 @@ def _name_parts(name):
     return (p[0], p[-1]) if len(p) > 1 else (p[0] if p else "", "")
 
 
-def assess(full_name, website, probe=False, max_pages=14):
+def assess(full_name, website, probe=False, max_pages=14, signal_candidates=3):
     """The whole evidence pipeline for one founder, with an honest label.
 
     status: published (the company lists this person's address), confirmed (owner-published PGP key),
@@ -159,18 +159,18 @@ def assess(full_name, website, probe=False, max_pages=14):
     observed = next((evidence.infer_pattern(a, first, last) for a in named
                      if evidence.infer_pattern(a, first, last)), None) or shape
     cands = candidates(full_name, domain, observed)
-    for c in cands[:3]:
+    for c in cands[:signal_candidates]:
         c["gravatar"] = evidence.gravatar(c["email"])
         c["pgp"] = evidence.pgp(c["email"])
     direct = next((a for a in named if first and a.split("@")[0].startswith(first)), None)
     top = cands[0] if cands else None
     if direct:
         status, why = "published", f"Address published on {ev['emails'][direct][0]} of the company site"
-    elif any(c.get("pgp") for c in cands[:3]):
-        top = next(c for c in cands[:3] if c["pgp"])
+    elif any(c.get("pgp") for c in cands[:signal_candidates]):
+        top = next(c for c in cands[:signal_candidates] if c["pgp"])
         status, why = "confirmed", "Owner-verified PGP key published for this exact address"
-    elif any(c.get("gravatar") for c in cands[:3]):
-        top = next(c for c in cands[:3] if c["gravatar"])
+    elif any(c.get("gravatar") for c in cands[:signal_candidates]):
+        top = next(c for c in cands[:signal_candidates] if c["gravatar"])
         status, why = "likely", "A public Gravatar exists for this exact address"
     elif observed:
         status, why = "likely", f"Company's own named addresses follow {observed}"
